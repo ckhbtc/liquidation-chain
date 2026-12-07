@@ -2,6 +2,29 @@ require('dotenv').config();
 const express = require('express');
 const cron = require('node-cron');
 const axios = require('axios');
+
+// Private Injective node via the localhost tunnel on the Tokyo box (PM2
+// private-node-pf), tried first; the public URL stays as the fallback.
+const PRIVATE_LCD = (process.env.PRIVATE_LCD || 'http://127.0.0.1:30337').replace(/\/+$/, '');
+
+function lcdUrlsFor(publicUrl) {
+    const u = new URL(publicUrl);
+    const privateUrl = PRIVATE_LCD + u.pathname + u.search;
+    return privateUrl === publicUrl ? [publicUrl] : [privateUrl, publicUrl];
+}
+
+async function lcdGetWithFallback(client, publicUrl, config = {}) {
+    let lastError;
+    for (const url of lcdUrlsFor(publicUrl)) {
+        try {
+            return await client.get(url, config);
+        } catch (error) {
+            lastError = error;
+            console.warn(`[lcd] ${new URL(url).origin} failed for ${new URL(url).pathname}: ${error.message}`);
+        }
+    }
+    throw lastError;
+}
 const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -320,7 +343,7 @@ function buildIncidentProgressAlertMessage(kind, positions) {
 // Helper function to get ticker from market ID
 async function getTickerFromMarketId(marketId) {
     try {
-        const response = await axios.get(`https://sentry.lcd.injective.network/injective/exchange/v1beta1/derivative/markets/${marketId}`);
+        const response = await lcdGetWithFallback(axios, `https://sentry.lcd.injective.network/injective/exchange/v1beta1/derivative/markets/${marketId}`, { timeout: 15000 });
         return response.data.market.market.ticker || marketId;
     } catch (error) {
         console.error(`[${getTimestamp()}] ⚠️ Failed to get ticker for market ${marketId}:`, error.message);
